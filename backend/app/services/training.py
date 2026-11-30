@@ -15,13 +15,13 @@ import joblib
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from xgboost import Booster
+from xgboost import Booster, XGBClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, average_precision_score, brier_score_loss, f1_score,
     log_loss, precision_score, recall_score, roc_auc_score,
 )
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, train_test_split
 
 from app.schemas import PerformanceMetrics
 from app.services import predictor
@@ -78,8 +78,21 @@ def train_xgboost(frame: pd.DataFrame, target_column: str = "recur") -> Training
         stratify=labels,
     )
 
-    # Fit the validation model and evaluate its performance
-    validation_model = _fit_xgboost(train_features, train_labels, class_count, class_labels)
+    train_class_counts = train_labels.value_counts()
+    if train_class_counts.min() < 2:
+        raise TrainingDataError(
+            "The training split must contain at least two rows for every target class "
+            "to run stratified cross-validation. Add more rows per class."
+        )
+
+    best_params, cv_accuracy = _search_xgboost_params(
+        train_features, train_labels, class_count
+    )
+
+    # Keep the held-out rows separate from model selection for an unbiased estimate.
+    validation_model = _fit_xgboost(
+        train_features, train_labels, class_count, class_labels, best_params
+    )
     validation_predictions = _predict_classes(
         validation_model, validation_features, class_count
     )
@@ -95,8 +108,12 @@ def train_xgboost(frame: pd.DataFrame, target_column: str = "recur") -> Training
         )
 
     # Save the final model
-    model = _fit_xgboost(features, labels, class_count, class_labels)
+    model = _fit_xgboost(features, labels, class_count, class_labels, best_params)
     model.set_attr(target_column=target_column.strip().casefold())
+    model.set_attr(
+        training_parameters=json.dumps(best_params, sort_keys=True),
+        grid_search_cv_accuracy=f"{cv_accuracy:.12g}",
+    )
     if performance_metrics is not None:
         model.set_attr(
             performance_metrics=json.dumps(performance_metrics.model_dump(exclude_none=True)),
@@ -121,6 +138,48 @@ def train_xgboost(frame: pd.DataFrame, target_column: str = "recur") -> Training
         class_labels=class_labels,
         compatible_with_outcome_analysis=compatible_with_outcome_analysis,
     )
+
+
+def _search_xgboost_params(
+    features: pd.DataFrame, labels: pd.Series, class_count: int
+) -> tuple[dict[str, int | float], float]:
+    """Choose XGBoost settings using stratified CV on the training partition only."""
+    class_counts = labels.value_counts()
+    cv_folds = min(3, int(class_counts.min()))
+    if cv_folds < 2:
+        raise TrainingDataError(
+            "At least two training rows per target class are required for "
+            "stratified cross-validation."
+        )
+
+    multiclass = class_count > 2
+    estimator = XGBClassifier(
+        objective="multi:softprob" if multiclass else "binary:logistic",
+        eval_metric="mlogloss" if multiclass else "logloss",
+        random_state=42,
+        n_jobs=1,
+        tree_method="hist",
+        **({"num_class": class_count} if multiclass else {}),
+    )
+    search = GridSearchCV(
+        estimator=estimator,
+        param_grid={
+            "max_depth": [2, 3],
+            "learning_rate": [0.05, 0.1],
+            "n_estimators": [50, 100],
+        },
+        scoring="accuracy",
+        cv=StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=42),
+        n_jobs=1,
+        refit=False,
+    )
+    search.fit(features, labels)
+    best_params = {
+        "max_depth": int(search.best_params_["max_depth"]),
+        "learning_rate": float(search.best_params_["learning_rate"]),
+        "n_estimators": int(search.best_params_["n_estimators"]),
+    }
+    return best_params, float(search.best_score_)
 
 
 def _binary_metrics(y_true, y_pred, success_probability) -> PerformanceMetrics:
@@ -168,19 +227,25 @@ def _fit_xgboost(
     labels: pd.Series,
     class_count: int,
     class_labels: tuple[str, ...],
+    parameters: dict[str, int | float] | None = None,
 ) -> Booster:
     multiclass = class_count > 2
+    parameters = parameters or {
+        "max_depth": 3,
+        "learning_rate": 0.1,
+        "n_estimators": BOOST_ROUNDS,
+    }
     model = xgb.train(
         {
             "objective": "multi:softprob" if multiclass else "binary:logistic",
             "eval_metric": "mlogloss" if multiclass else "logloss",
-            "max_depth": 3,
-            "eta": 0.1,
+            "max_depth": int(parameters["max_depth"]),
+            "eta": float(parameters["learning_rate"]),
             "seed": 42,
             **({"num_class": class_count} if multiclass else {}),
         },
         xgb.DMatrix(features, label=labels),
-        num_boost_round=BOOST_ROUNDS,
+        num_boost_round=int(parameters["n_estimators"]),
     )
     model.set_attr(
         classification_type="multiclass" if multiclass else "binary",

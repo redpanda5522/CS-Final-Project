@@ -49,7 +49,7 @@ function Workspace() {
   }
   const title = pathname === '/' ? 'Dashboard'
     : pathname === '/analyses/new' ? 'New Ablation Analysis'
-    : pathname === '/models/new' ? 'New Model'
+    : pathname === '/models/new' ? 'New Classification Model'
     : pathname === '/heart-disease' ? 'Heart Disease Detection'
     : pathname === '/analyses' ? 'Analyses'
     : pathname === '/help' ? 'Help & Workflow'
@@ -70,7 +70,7 @@ function Workspace() {
   const navigation = [
     { path: '/', label: 'Dashboard', icon: LayoutDashboard },
     { path: '/analyses/new', label: 'New Ablation Analysis', icon: Activity },
-    { path: '/models/new', label: 'New Model', icon: Cog },
+    { path: '/models/new', label: 'New Classification Model', icon: Cog },
     { path: '/heart-disease', label: 'Heart Disease Detection', icon: HeartPulse },
     { path: '/analyses', label: 'Analyses', icon: ClipboardList },
     { path: '/help', label: 'Help & Workflow', icon: CircleHelp },
