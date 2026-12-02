@@ -102,7 +102,7 @@ export default function AblationSiteAnalysis() {
         <div className="section-title"><span className="icon-box"><Check size={20}/></span><div><h2>Ablation Clustering result</h2><p>{result.sourceName}</p></div></div>
         <div className="result-panel cluster-result-panel"><span className="result-label">ASSIGNED GROUP</span><div className="result-outcome">{clusterName(result.cluster)}</div><p>{clusterDescription(result.cluster)}</p></div>
         <AblationClusterCharts result={result}/>
-        <p className="result-footnote">Feature contributions use between-cluster sum of squares as in the reference analysis. Model: {result.modelVersion}.</p>
+        <p className="result-footnote">Feature differences are measured in standard deviations from the normal cluster centroid; displayed values use the model-imputed patient data. Model: {result.modelVersion}.</p>
         <div className="card-actions"><button type="button" className="text-button" onClick={reset}><RotateCcw size={17}/> Analyze another patient</button></div>
       </div>}
     </section>
@@ -131,7 +131,7 @@ function AblationClusterCharts({ result }: { result: AblationSiteAnalysisResult 
   const yMax = Math.max(...yValues) + ySpan * 0.12
   const px = (value: number) => left + (value - xMin) / (xMax - xMin) * (width - left - right)
   const py = (value: number) => height - bottom - (value - yMin) / (yMax - yMin) * (height - top - bottom)
-  const maxContribution = Math.max(...result.featureContributions.map(item => item.contributionPercent), 1)
+  const maxDifference = Math.max(...result.featureComparisons.map(item => Math.abs(item.standardizedDifference)), 1)
 
   return <div className="cluster-charts">
     <section className="cluster-chart-card" aria-labelledby="pca-chart-title">
@@ -156,15 +156,35 @@ function AblationClusterCharts({ result }: { result: AblationSiteAnalysisResult 
       <div className="chart-legend"><span><i className="legend-patient"/> Uploaded patient</span>{Array.from(new Set(result.pca.trainingPoints.map(point => point.cluster))).sort((a, b) => a - b).map(cluster => <span key={cluster}><i style={{ backgroundColor: clusterColor(cluster) }}/> {clusterName(cluster)}</span>)}</div>
     </section>
     <section className="cluster-chart-card" aria-labelledby="feature-chart-title">
-      <h3 id="feature-chart-title">Feature Contributions to Clustering</h3>
-      <p>Top features ranked by between-cluster sum of squares.</p>
-      <ol className="contribution-list">{result.featureContributions.map(item => <li key={item.feature}>
-        <span className="contribution-name">{item.feature}</span>
-        <span className="contribution-track"><i style={{ width: `${item.contributionPercent / maxContribution * 100}%` }}/></span>
-        <strong>{item.contributionPercent.toFixed(1)}%</strong>
-      </li>)}</ol>
+      <h3 id="feature-chart-title">Patient vs {clusterName(result.normalCluster)} Cluster</h3>
+      <p>Features with the largest differences from the {clusterName(result.normalCluster).toLowerCase()} cluster centroid, ranked by absolute distance in model-standardized units.</p>
+      <div className="feature-comparison-scroll">
+        <table className="feature-comparison">
+          <thead><tr><th>Variable</th><th>Patient</th><th>{clusterName(result.normalCluster)} cluster</th><th>Difference (SD)</th></tr></thead>
+          <tbody>{result.featureComparisons.map(item => <tr key={item.feature}>
+            <th scope="row">{item.feature}</th>
+            <td>{formatFeatureValue(item.patientValue)}</td>
+            <td>{formatFeatureValue(item.clusterValue)}</td>
+            <td>
+              <span className="feature-difference">
+                <span className="difference-track" aria-hidden="true">
+                  <i className={item.standardizedDifference < 0 ? 'difference-negative' : 'difference-positive'} style={{
+                    width: `${Math.abs(item.standardizedDifference) / maxDifference * 50}%`,
+                    ...(item.standardizedDifference < 0 ? { right: '50%' } : { left: '50%' }),
+                  }}/>
+                </span>
+                <strong>{item.standardizedDifference > 0 ? '+' : ''}{item.standardizedDifference.toFixed(2)}</strong>
+              </span>
+            </td>
+          </tr>)}</tbody>
+        </table>
+      </div>
     </section>
   </div>
+}
+
+function formatFeatureValue(value: number): string {
+  return new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 }).format(value)
 }
 
 function clusterColor(cluster: number): string {

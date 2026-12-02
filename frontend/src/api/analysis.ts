@@ -24,6 +24,7 @@ export type AblationSiteAnalysisResult = {
   numSites: number
   numSessions: number
   cluster: number
+  normalCluster: number
   modelVersion: string
   pca: {
     point: { x: number; y: number }
@@ -31,6 +32,12 @@ export type AblationSiteAnalysisResult = {
     explainedVariance: [number, number]
   }
   featureContributions: { feature: string; contributionPercent: number }[]
+  featureComparisons: {
+    feature: string
+    patientValue: number
+    clusterValue: number
+    standardizedDifference: number
+  }[]
 }
 
 const metricNames: (keyof PerformanceMetrics)[] = [
@@ -181,6 +188,12 @@ function isFeatureContribution(value: unknown): value is { feature: string; cont
     isFiniteNumber(value.contributionPercent) && value.contributionPercent >= 0
 }
 
+function isFeatureComparison(value: unknown): value is AblationSiteAnalysisResult['featureComparisons'][number] {
+  return isRecord(value) && typeof value.feature === 'string' &&
+    isFiniteNumber(value.patientValue) && isFiniteNumber(value.clusterValue) &&
+    isFiniteNumber(value.standardizedDifference)
+}
+
 function isAblationSiteAnalysisResult(value: unknown): value is AblationSiteAnalysisResult {
   if (!isRecord(value) || !isRecord(value.pca)) return false
   const pca = value.pca
@@ -188,13 +201,16 @@ function isAblationSiteAnalysisResult(value: unknown): value is AblationSiteAnal
     isInteger(value.numSites) && value.numSites > 0 &&
     isInteger(value.numSessions) && value.numSessions > 0 &&
     isInteger(value.cluster) && value.cluster >= 0 &&
+    isInteger(value.normalCluster) && value.normalCluster >= 0 &&
     typeof value.modelVersion === 'string' && value.modelVersion.trim().length > 0 &&
     isPcaPoint(pca.point) &&
     Array.isArray(pca.trainingPoints) && pca.trainingPoints.length > 0 && pca.trainingPoints.every(isClusterPoint) &&
     Array.isArray(pca.explainedVariance) && pca.explainedVariance.length === 2 &&
     pca.explainedVariance.every(isFiniteNumber) &&
     Array.isArray(value.featureContributions) && value.featureContributions.length > 0 &&
-    value.featureContributions.every(isFeatureContribution)
+    value.featureContributions.every(isFeatureContribution) &&
+    Array.isArray(value.featureComparisons) && value.featureComparisons.length > 0 &&
+    value.featureComparisons.every(isFeatureComparison)
 }
 
 /**

@@ -127,7 +127,8 @@ def analyze_ablation_sites(content: bytes, filename: str | None) -> dict:
         [{column: features.get(column, np.nan) for column in columns}],
         columns=columns,
     ).replace([np.inf, -np.inf], np.nan)
-    scaled = artifact["scaler"].transform(artifact["imputer"].transform(row))
+    imputed = artifact["imputer"].transform(row)
+    scaled = artifact["scaler"].transform(imputed)
     kmeans = artifact["kmeans"]
     pca = artifact["pca"]
     patient_pca = pca.transform(scaled)[0]
@@ -138,6 +139,7 @@ def analyze_ablation_sites(content: bytes, filename: str | None) -> dict:
     scaled_samples = np.asarray(artifact["X_scaled"], dtype=float)
     if (
         labels.size == 0
+        or len(centers) < 2
         or np.any(labels < 0)
         or np.any(labels >= len(centers))
         or scaled_samples.ndim != 2
@@ -147,6 +149,10 @@ def analyze_ablation_sites(content: bytes, filename: str | None) -> dict:
         raise ClusteringModelUnavailableError(
             "The clustering model does not contain valid training samples and assignments."
         )
+    normal_cluster = 1
+    cluster_values = artifact["scaler"].inverse_transform(centers[normal_cluster:normal_cluster + 1])[0]
+    standardized_differences = scaled[0] - centers[normal_cluster]
+    comparison_order = np.argsort(np.abs(standardized_differences))[::-1][:15]
     training_pca = pca.transform(scaled_samples)
     cluster_sizes = np.bincount(labels, minlength=len(centers))
     overall_mean = np.average(centers, axis=0, weights=cluster_sizes)
@@ -166,6 +172,7 @@ def analyze_ablation_sites(content: bytes, filename: str | None) -> dict:
         "numSites": int(features["num_sites"]),
         "numSessions": int(features["num_sessions"]),
         "cluster": cluster,
+        "normalCluster": normal_cluster,
         "modelVersion": "clustering_models.joblib",
         "pca": {
             "point": {"x": float(patient_pca[0]), "y": float(patient_pca[1])},
@@ -184,5 +191,14 @@ def analyze_ablation_sites(content: bytes, filename: str | None) -> dict:
                 "contributionPercent": float(contributions[index]),
             }
             for index in top_features
+        ],
+        "featureComparisons": [
+            {
+                "feature": str(columns[index]),
+                "patientValue": float(imputed[0, index]),
+                "clusterValue": float(cluster_values[index]),
+                "standardizedDifference": float(standardized_differences[index]),
+            }
+            for index in comparison_order
         ],
     }
