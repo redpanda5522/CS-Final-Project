@@ -53,13 +53,13 @@ class TrainingOutcome:
     @param target_column: The name of the column to use as the target variable.
     @returns: The outcome of the training operation.
 '''
-def train_xgboost(frame: pd.DataFrame, target_column: str = "recur") -> TrainingOutcome:
+def train_xgboost(frame: pd.DataFrame, target_column: str) -> TrainingOutcome:
     """Evaluate a binary or multiclass classifier, then train it on all data."""
     features, labels, class_labels = _split_training_data(frame, target_column)
     class_count = len(class_labels)
     classification_type = "binary" if class_count == 2 else "multiclass"
     compatible_with_outcome_analysis = (
-        class_labels == ("0", "1") and target_column.strip().casefold() == "recur"
+        class_labels == ("0", "1") 
     )
     class_counts = labels.value_counts()
     if class_counts.min() < 2:
@@ -99,7 +99,6 @@ def train_xgboost(frame: pd.DataFrame, target_column: str = "recur") -> Training
     validation_accuracy = float(accuracy_score(validation_labels, validation_predictions))
     performance_metrics = None
     if compatible_with_outcome_analysis:
-        # The analysis API calls recur=0 a success, so use class 0 as positive.
         failure_probabilities = validation_model.predict(xgb.DMatrix(validation_features))
         performance_metrics = _binary_metrics(
             (validation_labels == 0).astype(int).to_numpy(),
@@ -271,7 +270,7 @@ def _predict_classes(
     return pd.Series(predicted_labels, index=features.index, dtype="int")
 
 
-def train_logistic(frame: pd.DataFrame, target_column: str = "recur") -> tuple[int, int]:
+def train_logistic(frame: pd.DataFrame, target_column: str) -> tuple[int, int]:
     """Train a logistic regression model on the requested target and atomically replace its artifact."""
     features, labels, _ = _split_training_data(frame, target_column)
     # Placeholder for logistic regression training logic
