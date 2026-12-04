@@ -8,8 +8,9 @@ import pandas as pd
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB, matching the frontend limit.
 SUPPORTED_EXTENSIONS = {".csv", ".json", ".xlsx"}
-# Identifier and outcome/label columns that must not be used as model input.
-EXCLUDED_COLUMNS = ("id", "recur", "redo")
+# The identifier and the outcome label, which must not be used as model input. `redo`
+# (whether this is a repeat ablation) is kept: the models were trained with it as a feature.
+EXCLUDED_COLUMNS = ("id", "recur")
 
 _XLSX_MAGIC = b"PK\x03\x04"
 

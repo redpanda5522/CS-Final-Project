@@ -13,10 +13,12 @@ from fastapi.testclient import TestClient
 from app.db import get_session
 from app.main import app
 from app.services import predictor
+from app.services.file_parser import EXCLUDED_COLUMNS, parse_procedure_file
 from app.schemas import PerformanceMetrics
 
 SELECTABLE_MODELS = ["logistic", "random_forest", "xgboost", "k_nearest"]
-COMBINED_MODELS = ["logistic", "random_forest", "xgboost"]
+# Models trained on combined columns, so they also accept raw files (combined server-side).
+COMBINED_MODELS = [name for name in SELECTABLE_MODELS if not predictor.MODEL_MAP[name]["raw_input"]]
 
 MANUAL_REQUEST = {
     "schemaVersion": "catheter-regions-v2",
@@ -53,12 +55,19 @@ def _csv(frame: pd.DataFrame) -> bytes:
 
 
 def _raw_row() -> pd.DataFrame:
-    """A raw data.csv-style row (k_nearest's columns) with flags set only on v-columns,
+    """A raw data.csv-style row: each named column the logistic model was trained on,
+    followed by two v-columns, as in the CARTO export. Flags are set only on v-columns,
     so the named columns are 1 only if combining works."""
-    columns = predictor.MODEL_MAP["k_nearest"]["features"]
+    columns, v_columns = [], []
+    for name in predictor.MODEL_MAP["logistic"]["features"]:
+        if name in EXCLUDED_COLUMNS:  # Dropped on upload, and never followed by v-columns.
+            continue
+        columns.append(name)
+        for _ in range(2):
+            v_columns.append(f"v{len(columns) + len(v_columns) + 1}")
+            columns.append(v_columns[-1])
     row = pd.DataFrame([[0] * len(columns)], columns=columns)
-    v_columns = [c for c in columns if c[0] == "v" and c[1:].isdigit()]
-    row.loc[0, v_columns[:200:5]] = 1
+    row.loc[0, v_columns[:400:10]] = 1
     return row
 
 
@@ -124,14 +133,15 @@ def test_file_uses_selected_model(client, model_name):
     response = _upload(client, _csv(_raw_row()), model_name)
     assert response.status_code == 200
     body = response.json()
-    assert body["modelVersion"] == predictor.MODEL_SPECS[model_name]["version"]
+    # Retrained artifacts carry their own timestamped version.
+    assert body["modelVersion"] == predictor.MODEL_MAP[model_name]["version"]
     assert 0 <= body["probability"] <= 1
 
 
 def test_file_defaults_to_logistic(client):
     response = _upload(client, _csv(_raw_row()), None)
     assert response.status_code == 200
-    assert response.json()["modelVersion"] == "logistic_regression_v1"
+    assert response.json()["modelVersion"] == predictor.MODEL_MAP["logistic"]["version"]
 
 
 @pytest.mark.parametrize("endpoint", ["manual", "file"])
@@ -160,7 +170,9 @@ def test_raw_and_combined_files_predict_the_same(client, model_name):
     assert from_raw == pytest.approx(from_combined)
 
 
-def test_k_nearest_rejects_combined_file(client):
+def test_raw_only_model_rejects_combined_file(client, monkeypatch):
+    # No shipped model is raw-only now, so mark one as raw-only to keep the rule covered.
+    monkeypatch.setitem(predictor.MODEL_MAP, "k_nearest", {**predictor.MODEL_MAP["k_nearest"], "raw_input": True})
     combined = _combined_by_hand(_raw_row())
     response = _upload(client, _csv(combined), "k_nearest")
     assert response.status_code == 422
@@ -189,8 +201,16 @@ def test_model_catalog_lists_every_model(client):
     assert [model["id"] for model in body["models"]] == ["logistic", "random_forest", "xgboost", "k_nearest"]
     assert all(model["available"] for model in body["models"])
     formats = {model["id"]: model["inputFormats"] for model in body["models"]}
-    assert formats["k_nearest"] == ["raw"]
+    for name in SELECTABLE_MODELS:
+        expected = ["raw"] if predictor.MODEL_MAP[name]["raw_input"] else ["raw", "combined"]
+        assert formats[name] == expected
     assert formats["logistic"] == ["raw", "combined"]
+
+
+def test_model_catalog_lists_raw_only_model_as_raw(client, monkeypatch):
+    monkeypatch.setitem(predictor.MODEL_MAP, "k_nearest", {**predictor.MODEL_MAP["k_nearest"], "raw_input": True})
+    k_nearest = next(m for m in client.get("/api/models").json()["models"] if m["id"] == "k_nearest")
+    assert k_nearest["inputFormats"] == ["raw"]
 
 
 def test_model_catalog_marks_unloaded_model_unavailable(client, monkeypatch):
@@ -259,3 +279,26 @@ def test_saved_source_name_includes_row(monkeypatch):
         app.dependency_overrides.clear()
     assert response.status_code == 200
     assert saved[0].source_name == "p.csv (row 2)"
+
+
+def test_upload_keeps_redo_but_drops_id_and_recur():
+    content = b"id,la_ecg_export,v3,recur,redo\n7,0,1,1,1\n"
+    row, _ = parse_procedure_file("p.csv", content)
+    assert list(row.columns) == ["la_ecg_export", "v3", "redo"]
+
+
+def test_redo_reaches_the_model(client, monkeypatch):
+    seen = []
+    original = predictor._prepare_features
+
+    def capture(row, features):
+        prepared = original(row, features)
+        seen.append(prepared)
+        return prepared
+
+    monkeypatch.setattr(predictor, "_prepare_features", capture)
+    row = _combined_by_hand(_raw_row())
+    row["redo"] = 1
+    assert _upload(client, _csv(row), "logistic").status_code == 200
+    assert "redo" in predictor.MODEL_MAP["logistic"]["features"]
+    assert seen[0].at[0, "redo"] == 1

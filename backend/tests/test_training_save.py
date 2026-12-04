@@ -129,6 +129,7 @@ def test_other_binary_target_cannot_be_used_for_ablation_analysis(tmp_path, monk
 
     outcome = train_xgboost(frame, "other_disease")
     assert outcome.compatible_with_outcome_analysis is False
-    assert outcome.performance_metrics is None
+    # A 0/1 target still reports its metrics; it just cannot be used for ablation analysis.
+    assert outcome.performance_metrics is not None
     with pytest.raises(predictor.PredictionInputError, match="different target"):
         predictor.predict_from_file(frame.drop(columns="other_disease").iloc[[0]], "xgboost")

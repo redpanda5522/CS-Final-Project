@@ -58,8 +58,11 @@ def train_xgboost(frame: pd.DataFrame, target_column: str) -> TrainingOutcome:
     features, labels, class_labels = _split_training_data(frame, target_column)
     class_count = len(class_labels)
     classification_type = "binary" if class_count == 2 else "multiclass"
+    binary_zero_one = class_labels == ("0", "1")
+    # Ablation analysis predicts recur, so only a recur model can replace the one it uses.
+    # Other 0/1 targets still get performance metrics below.
     compatible_with_outcome_analysis = (
-        class_labels == ("0", "1") 
+        binary_zero_one and target_column.strip().casefold() == "recur"
     )
     class_counts = labels.value_counts()
     if class_counts.min() < 2:
@@ -98,7 +101,8 @@ def train_xgboost(frame: pd.DataFrame, target_column: str) -> TrainingOutcome:
     )
     validation_accuracy = float(accuracy_score(validation_labels, validation_predictions))
     performance_metrics = None
-    if compatible_with_outcome_analysis:
+    if binary_zero_one:
+        # The analysis API calls recur=0 a success, so class 0 is the positive class.
         failure_probabilities = validation_model.predict(xgb.DMatrix(validation_features))
         performance_metrics = _binary_metrics(
             (validation_labels == 0).astype(int).to_numpy(),
@@ -337,7 +341,8 @@ def _split_training_data(
         )
     labels = labels.astype("int")
 
-    feature_frame = frame.drop(columns=[actual_target_column, "id", "redo"], errors="ignore").copy()
+    # `redo` stays a feature, as in the bundled models and in analysis uploads.
+    feature_frame = frame.drop(columns=[actual_target_column, "id"], errors="ignore").copy()
     feature_frame.columns = [str(column).strip() for column in feature_frame.columns]
     if feature_frame.empty or len(feature_frame.columns) == 0:
         raise TrainingDataError("The training data must contain at least one feature column.")

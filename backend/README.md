@@ -98,8 +98,8 @@ These implement the frontend contract in
 - `POST /api/analyses/file`: multipart fields `file` (`.csv`, `.json`, or `.xlsx`, 10 MiB
   maximum), an optional `model_name`, and an optional `row_index`. A file with several rows
   needs `row_index` (0-based, blank rows not counted), and only that row is analyzed and
-  saved, with the file name stored as e.g. `data.csv (row 3)`. The `id`, `recur`, and
-  `redo` columns are dropped.
+  saved, with the file name stored as e.g. `data.csv (row 3)`. The `id` and `recur`
+  columns are dropped; `redo` is kept, because the models were trained with it.
 - `POST /api/analyses/ablation-sites`: multipart field `file` (one whitespace-delimited
   `.txt` patient file, 10 MiB maximum). It summarizes site measurements using the
   `unsupervised_model_v2.py` feature schema, then uses the cached
